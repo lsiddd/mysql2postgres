@@ -1,0 +1,45 @@
+[package]
+name = "mysql2postgres"
+version = "0.8.0"
+edition = "2021"
+authors = ["Lucas Sid"]
+description = "A high-performance, robust tool to convert MySQL dump files to PostgreSQL-compatible format"
+license = "MIT"
+readme = "README.md"
+keywords = ["mysql", "postgresql", "database", "migration", "sql"]
+categories = ["command-line-utilities", "database", "development-tools"]
+exclude = [
+    "test_output.sql",
+    "output_postgresql.sql",
+    "*.tmp",
+    ".github/",
+    "benches/results/",
+]
+
+[dependencies]
+clap = { version = "4.0", features = ["derive"] }
+regex = "1.0"
+log = "0.4"
+env_logger = "0.10"
+tempfile = "3.0"
+thiserror = "1.0"
+anyhow = "1.0"
+encoding_rs = "0.8"
+rayon = "1.7"
+memchr = "2.5"
+simd-json = "0.13"
+bstr = "1.9"
+aho-corasick = "1.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "conversion_benchmarks"
+harness = false
