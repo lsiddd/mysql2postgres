@@ -22,6 +22,7 @@ pub struct MySQLToPostgreSQLConverter {
     validate_output: AtomicBool,
     use_stdout: bool,
     use_stdin: bool,
+    remove_mysql_comments: bool,
 }
 
 impl MySQLToPostgreSQLConverter {
@@ -30,6 +31,7 @@ impl MySQLToPostgreSQLConverter {
         input_source: &str,
         output_file: P,
         chunk_size: usize,
+        remove_mysql_comments: bool,
     ) -> Result<Self> {
         // Initialize patterns once
         CompiledPatterns::get();
@@ -41,6 +43,7 @@ impl MySQLToPostgreSQLConverter {
             validate_output: AtomicBool::new(true),
             use_stdout: false,
             use_stdin: input_source == "-",
+            remove_mysql_comments,
         })
     }
     
@@ -48,6 +51,7 @@ impl MySQLToPostgreSQLConverter {
     pub fn new_with_stdout(
         input_source: &str,
         chunk_size: usize,
+        remove_mysql_comments: bool,
     ) -> Result<Self> {
         // Initialize patterns once
         CompiledPatterns::get();
@@ -59,6 +63,7 @@ impl MySQLToPostgreSQLConverter {
             validate_output: AtomicBool::new(false), // Disable validation for stdout mode
             use_stdout: true,
             use_stdin: input_source == "-",
+            remove_mysql_comments,
         })
     }
     
@@ -157,8 +162,8 @@ impl MySQLToPostgreSQLConverter {
         converted_line
     }
 
-    /// Handle CREATE TABLE statement conversions
-    fn handle_create_table(&self, line: &str) -> String {
+    /// Remove MySQL-specific options from any line
+    fn remove_mysql_options(&self, line: &str) -> String {
         let patterns = CompiledPatterns::get();
         let mut converted_line = line.to_string();
         
@@ -169,10 +174,24 @@ impl MySQLToPostgreSQLConverter {
             }
         }
         
-        // Clean up multiple spaces and commas
-        converted_line = patterns.space_regex.replace_all(&converted_line, " ").to_string();
+        converted_line
+    }
+
+    /// Handle CREATE TABLE statement conversions
+    fn handle_create_table(&self, line: &str) -> String {
+        let patterns = CompiledPatterns::get();
+        let mut converted_line = line.to_string();
+        
+        // Remove MySQL-specific table options
+        converted_line = self.remove_mysql_options(&converted_line);
+        
+        // Clean up multiple spaces and commas (but don't destroy single spaces)
+        // converted_line = patterns.space_regex.replace_all(&converted_line, " ").to_string();
         converted_line = patterns.comma_regex.replace_all(&converted_line, ",").to_string();
-        converted_line = patterns.trailing_comma_regex.replace_all(&converted_line, ")").to_string();
+        // Handle trailing commas more comprehensively
+        converted_line = patterns.trailing_comma_regex.replace_all(&converted_line, "$1").to_string();
+        // Additional cleanup for edge cases where commas are followed by newlines
+        converted_line = converted_line.replace(",\n)", "\n)");
         
         converted_line.trim().to_string()
     }
@@ -181,7 +200,8 @@ impl MySQLToPostgreSQLConverter {
     fn handle_insert_statements(&self, line: &str) -> String {
         let patterns = CompiledPatterns::get();
         let mut converted_line = patterns.insert_ignore_regex.replace_all(line, "INSERT INTO").to_string();
-        converted_line = patterns.duplicate_key_regex.replace_all(&converted_line, "").to_string();
+        // Remove ON DUPLICATE KEY UPDATE clause completely (PostgreSQL uses different approach)
+        converted_line = patterns.duplicate_key_regex.replace_all(&converted_line, ";").to_string();
         converted_line
     }
 
@@ -192,15 +212,27 @@ impl MySQLToPostgreSQLConverter {
         
         // Handle FULLTEXT KEY first (most specific)
         if patterns.fulltext_regex.is_match(&converted_line) {
-            converted_line = patterns.fulltext_regex.replace_all(&converted_line, "-- FULLTEXT INDEX (not supported in PostgreSQL)").to_string();
+            if self.remove_mysql_comments {
+                return String::new(); // Remove the line entirely
+            } else {
+                converted_line = patterns.fulltext_regex.replace_all(&converted_line, "-- FULLTEXT INDEX (not supported in PostgreSQL)").to_string();
+            }
         }
         // Check UNIQUE KEY (more specific than regular KEY)
         else if patterns.unique_key_regex.is_match(&converted_line) {
-            converted_line = patterns.unique_key_regex.replace_all(&converted_line, "-- UNIQUE INDEX $1 ($2)").to_string();
+            if self.remove_mysql_comments {
+                return String::new(); // Remove the line entirely
+            } else {
+                converted_line = patterns.unique_key_regex.replace_all(&converted_line, "-- UNIQUE INDEX $1 ($2)").to_string();
+            }
         }
         // Then check regular KEY 
         else if patterns.key_regex.is_match(&converted_line) {
-            converted_line = patterns.key_regex.replace_all(&converted_line, "-- INDEX $1 ($2)").to_string();
+            if self.remove_mysql_comments {
+                return String::new(); // Remove the line entirely
+            } else {
+                converted_line = patterns.key_regex.replace_all(&converted_line, "-- INDEX $1 ($2)").to_string();
+            }
         }
         
         converted_line
@@ -277,14 +309,20 @@ impl MySQLToPostgreSQLConverter {
             // For all lines (including column definitions within CREATE TABLE)
             // Handle indexes and keys BEFORE quotes conversion to preserve backticks
             converted_line = self.handle_indexes_and_keys(&converted_line);
+            // If the line was removed (empty), skip it
+            if converted_line.is_empty() {
+                return None;
+            }
             // Handle AUTO_INCREMENT BEFORE converting data types to avoid conflicts
             converted_line = self.handle_auto_increment(&converted_line);
             converted_line = self.convert_data_types(&converted_line);
             converted_line = self.convert_quotes(&converted_line);
             converted_line = self.convert_functions(&converted_line);
             converted_line = self.handle_constraints(&converted_line);
-            // Also clean up MySQL table options that might appear on any line
-            converted_line = self.handle_create_table(&converted_line);
+            // Remove MySQL-specific options from all lines (but not the heavy cleanup)
+            converted_line = self.remove_mysql_options(&converted_line);
+            // Also handle ON DUPLICATE KEY in any line that might contain it
+            converted_line = self.handle_insert_statements(&converted_line);
         }
         
         Some(converted_line)
@@ -303,8 +341,8 @@ impl MySQLToPostgreSQLConverter {
                 local_stats.lines_processed = 1;
                 
                 match self.convert_line(&line, &mut local_stats) {
-                    Some(converted_line) => (index, Ok(converted_line), local_stats),
-                    None => (index, Err(format!("Failed to convert line")), local_stats),
+                    Some(converted_line) => (index, Ok::<String, String>(converted_line), local_stats),
+                    None => (index, Ok::<String, String>(String::new()), local_stats), // Line was intentionally removed
                 }
             })
             .collect();
@@ -416,7 +454,7 @@ impl MySQLToPostgreSQLConverter {
                 
                 // Write batch results
                 for converted_line in converted_lines {
-                    if !converted_line.is_empty() {
+                    if !converted_line.is_empty() && converted_line.trim() != "" {
                         writeln!(writer, "{}", converted_line)?;
                     }
                 }
@@ -450,7 +488,7 @@ impl MySQLToPostgreSQLConverter {
             let converted_lines = self.process_batch(&mut batch);
             
             for converted_line in converted_lines {
-                if !converted_line.is_empty() {
+                if !converted_line.is_empty() && converted_line.trim() != "" {
                     writeln!(writer, "{}", converted_line)?;
                 }
             }

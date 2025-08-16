@@ -22,39 +22,10 @@ impl PostgreSQLValidator {
             ));
         }
         
-        // Create a temporary database connection string for validation
-        // We'll just do syntax validation without connecting to a real DB
-        let validation_result = Command::new("psql")
-            .arg("-f")
-            .arg(output_file.as_ref())
-            .arg("--echo-errors")
-            .arg("--quiet")
-            .arg("--no-psqlrc")
-            .arg("--set")
-            .arg("ON_ERROR_STOP=on")
-            .arg("--dry-run")
-            .env("PGHOST", "")
-            .env("PGPORT", "")
-            .env("PGUSER", "")
-            .env("PGDATABASE", "")
-            .output();
-            
-        match validation_result {
-            Ok(output) => {
-                if output.status.success() {
-                    Ok(true)
-                } else {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    warn!("PostgreSQL validation failed: {}", stderr);
-                    Ok(false)
-                }
-            }
-            Err(e) => {
-                warn!("Failed to run PostgreSQL validation: {}", e);
-                // Try alternative validation approach - basic SQL parsing
-                Self::basic_sql_validation(output_file)
-            }
-        }
+        // Since psql doesn't support --dry-run, we'll skip external validation
+        // and go straight to basic validation
+        info!("psql doesn't support --dry-run, using basic validation");
+        Self::basic_sql_validation(output_file)
     }
     
     /// Basic SQL syntax validation without external tools

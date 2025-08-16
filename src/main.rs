@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         MySQLToPostgreSQLConverter::new_with_stdout(
             &cli.input_file,
             cli.chunk_size,
+            cli.should_remove_mysql_comments(),
         )?
         .with_validation(cli.validation_enabled())
     } else {
@@ -35,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &cli.input_file,
             cli.output_file().unwrap().clone(),
             cli.chunk_size,
+            cli.should_remove_mysql_comments(),
         )?
         .with_validation(cli.validation_enabled())
     };

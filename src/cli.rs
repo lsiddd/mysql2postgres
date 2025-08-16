@@ -32,6 +32,10 @@ pub struct Cli {
     /// Output the converted SQL directly to stdout
     #[arg(long)]
     pub stdout: bool,
+
+    /// Remove MySQL-specific comments from output (INDEX, KEY definitions)
+    #[arg(long)]
+    pub remove_mysql_comments: bool,
 }
 
 impl Cli {
@@ -66,5 +70,10 @@ impl Cli {
     /// Check if validation is enabled
     pub fn validation_enabled(&self) -> bool {
         !self.no_validation
+    }
+
+    /// Check if MySQL comments should be removed
+    pub fn should_remove_mysql_comments(&self) -> bool {
+        self.remove_mysql_comments
     }
 }
